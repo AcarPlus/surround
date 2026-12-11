@@ -23,6 +23,8 @@ public sealed record AppSettings
     public string? RestoreSourceId { get; init; }
     /// <summary>The "running in the background" balloon was shown once.</summary>
     public bool TrayHintShown { get; init; }
+    /// <summary>Tray "Senaryo" list (which speakers are muted); null until first used, then seeded by <see cref="ScenarioCatalog.Defaults"/>.</summary>
+    public List<Scenario>? Scenarios { get; init; }
 
     /// <summary>Copies the four user-editable members of <paramref name="user"/> onto this instance, keeping the bookkeeping.</summary>
     public AppSettings WithUserSettings(AppSettings user) => this with

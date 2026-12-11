@@ -4,7 +4,7 @@ using System.Windows.Forms;
 namespace Surround.Desktop;
 
 /// <summary>
-/// Notification-area icon: double-click shows the window; menu = Göster, Başlat/Durdur, Profil ▸, Çıkış.
+/// Notification-area icon: double-click shows the window; menu = Göster, Başlat/Durdur, Senaryo ▸, Profil ▸, Çıkış.
 /// Must be created and used on the UI thread (it relies on the WPF message loop).
 /// </summary>
 public sealed class TrayIcon : IDisposable
@@ -13,11 +13,18 @@ public sealed class TrayIcon : IDisposable
     private readonly ToolStripMenuItem _toggle;
     private readonly ToolStripMenuItem _profiles;
     private readonly Action<string> _selectProfile;
+    private readonly ToolStripMenuItem _scenarios;
+    private readonly Action<string> _selectScenario;
+    private readonly Action<string> _saveScenario;
     private bool _running;
 
-    public TrayIcon(Action show, Action toggleEngine, Action<string> selectProfile, Action exit)
+    public TrayIcon(Action show, Action toggleEngine, Action<string> selectProfile, Action<string> selectScenario,
+        Action<string> saveScenario, Action exit)
     {
         _selectProfile = selectProfile;
+        _selectScenario = selectScenario;
+        _saveScenario = saveScenario;
+        _scenarios = new ToolStripMenuItem("Senaryo") { Visible = false };
         _profiles = new ToolStripMenuItem("Profil") { Visible = false };
         _toggle = new ToolStripMenuItem("Başlat");
         _toggle.Click += (_, _) => toggleEngine();
@@ -27,6 +34,7 @@ public sealed class TrayIcon : IDisposable
         showItem.Click += (_, _) => show();
         menu.Items.Add(showItem);
         menu.Items.Add(_toggle);
+        menu.Items.Add(_scenarios);
         menu.Items.Add(_profiles);
         menu.Items.Add(new ToolStripSeparator());
         var exitItem = new ToolStripMenuItem("Çıkış");
@@ -64,6 +72,32 @@ public sealed class TrayIcon : IDisposable
         _profiles.Visible = profiles.Count > 0;
         var active = profiles.FirstOrDefault(p => p.Id == activeId);
         _profiles.Text = active is null ? "Profil" : $"Profil: {active.Name.Replace("&", "&&")}";
+    }
+
+    /// <summary>
+    /// Rebuilds the "Senaryo" submenu: one item per scenario (the one the current mutes match is ticked), then
+    /// "Şu anki durumu kaydet ▸" to make a scenario remember which speakers are on right now.
+    /// </summary>
+    public void SetScenarios(IReadOnlyList<Surround.Engine.Config.Scenario> scenarios, string? activeId)
+    {
+        _scenarios.DropDownItems.Clear();
+        var save = new ToolStripMenuItem("Şu anki açık/kapalı durumunu kaydet");
+        foreach (var sc in scenarios)
+        {
+            var id = sc.Id;
+            var name = sc.Name.Replace("&", "&&");
+            var item = new ToolStripMenuItem(name) { Checked = id == activeId };
+            item.Click += (_, _) => _selectScenario(id);
+            _scenarios.DropDownItems.Add(item);
+            var saveItem = new ToolStripMenuItem(name);
+            saveItem.Click += (_, _) => _saveScenario(id);
+            save.DropDownItems.Add(saveItem);
+        }
+        _scenarios.DropDownItems.Add(new ToolStripSeparator());
+        _scenarios.DropDownItems.Add(save);
+        _scenarios.Visible = scenarios.Count > 0;
+        var active = scenarios.FirstOrDefault(s => s.Id == activeId);
+        _scenarios.Text = active is null ? "Senaryo" : $"Senaryo: {active.Name.Replace("&", "&&")}";
     }
 
     public void Balloon(string text)

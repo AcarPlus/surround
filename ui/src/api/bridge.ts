@@ -23,7 +23,7 @@ import {
  *
  *   JS -> C#: { id, method, params: unknown[] }
  *   C# -> JS: { id, result } | { id, error: { message, errors? } }
- *   C# -> JS (itme): { event: 'status' | 'levels' | 'engine' | 'engineError' | 'engineState' | 'deviceRejoined' | 'devicesRebound' | 'calibration' | 'profileApplied' | 'phoneLink' | 'phoneStart' | 'volume' | 'update' | 'window', data }
+ *   C# -> JS (itme): { event: 'status' | 'levels' | 'engine' | 'engineError' | 'engineState' | 'deviceRejoined' | 'devicesRebound' | 'calibration' | 'profileApplied' | 'scenarioApplied' | 'phoneLink' | 'phoneStart' | 'volume' | 'update' | 'window', data }
  */
 
 interface WebViewHost {
@@ -93,6 +93,7 @@ export function createBridgeApi(): SurroundApi {
   const stateListeners = new Set<(s: EngineState) => void>()
   const calibrationListeners = new Set<(p: CalibrationProgress) => void>()
   const profileListeners = new Set<(id: string) => void>()
+  const scenarioListeners = new Set<(e: { name: string; mutes: Record<string, boolean> }) => void>()
   const rejoinListeners = new Set<(names: string[]) => void>()
   const reboundListeners = new Set<(map: Record<string, string>) => void>()
   const phoneListeners = new Set<(s: PhoneLinkStatus) => void>()
@@ -173,6 +174,17 @@ export function createBridgeApi(): SurroundApi {
           if (id) profileListeners.forEach((cb) => cb(id))
           break
         }
+        case 'scenarioApplied': {
+          const list: unknown[] = Array.isArray(msg.data?.mutes) ? msg.data.mutes : []
+          const mutes: Record<string, boolean> = {}
+          for (const x of list) {
+            const v = x as { id?: unknown; mute?: unknown }
+            if (typeof v?.id === 'string' && typeof v?.mute === 'boolean') mutes[v.id] = v.mute
+          }
+          const name = typeof msg.data?.name === 'string' ? msg.data.name : ''
+          if (Object.keys(mutes).length) scenarioListeners.forEach((cb) => cb({ name, mutes }))
+          break
+        }
       }
       return
     }
@@ -239,6 +251,7 @@ export function createBridgeApi(): SurroundApi {
     onPhoneLink: (cb) => subscribe(phoneListeners, cb),
     onPhoneStart: (cb) => subscribe(phoneStartListeners, cb),
     onProfileApplied: (cb) => subscribe(profileListeners, cb),
+    onScenarioApplied: (cb) => subscribe(scenarioListeners, cb),
     onDeviceRejoined: (cb) => subscribe(rejoinListeners, cb),
     onDevicesRebound: (cb) => subscribe(reboundListeners, cb),
     getVolume: async () => normalizeVolume(await call<unknown>('getVolume')),

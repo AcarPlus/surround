@@ -33,8 +33,10 @@ public sealed class MainWindow : Window
         get
         {
             if (_tray is not null) return _tray;
-            _tray = new TrayIcon(BringToFront, () => _ = ToggleEngineAsync(), id => _ = ApplyProfileAsync(id), ExitApplication);
+            _tray = new TrayIcon(BringToFront, () => _ = ToggleEngineAsync(), id => _ = ApplyProfileAsync(id),
+                id => _ = ApplyScenarioAsync(id), SaveScenario, ExitApplication);
             RefreshTrayProfiles();
+            RefreshTrayScenarios();
             var st = _backend.EngineState;
             _tray.SetRunning(st.State != EngineStateDto.StoppedName, st.State == EngineStateDto.WaitingName);
             return _tray;
@@ -73,7 +75,15 @@ public sealed class MainWindow : Window
         {
             var profiles = ProfileCatalog.List(cfg);
             var active = ProfileCatalog.ActiveId(cfg);
-            _ = Dispatcher.InvokeAsync(() => { if (!_shutDown) Tray.SetProfiles(profiles, active); });
+            // A speaker muted on the page may make another scenario the current one.
+            (List<Scenario> Scenarios, string? ActiveId)? scenarios = null;
+            try { scenarios = _backend.GetScenarios(cfg); } catch { /* keep the previous menu */ }
+            _ = Dispatcher.InvokeAsync(() =>
+            {
+                if (_shutDown) return;
+                Tray.SetProfiles(profiles, active);
+                if (scenarios is { } sc) Tray.SetScenarios(sc.Scenarios, sc.ActiveId);
+            });
         };
         _backend.StateChanged += st => _ = Dispatcher.InvokeAsync(() =>
         {
@@ -175,6 +185,42 @@ public sealed class MainWindow : Window
             Tray.SetProfiles(profiles, active);
         }
         catch { /* unreadable config: keep the previous menu */ }
+    }
+
+    private void RefreshTrayScenarios()
+    {
+        if (_shutDown) return;
+        try
+        {
+            var (scenarios, active) = _backend.GetScenarios();
+            Tray.SetScenarios(scenarios, active);
+        }
+        catch { /* unreadable config: keep the previous menu */ }
+    }
+
+    private async Task ApplyScenarioAsync(string id)
+    {
+        try
+        {
+            if (!await _backend.ApplyScenarioAsync(id)) Tray.Balloon("Senaryo bulunamadı.");
+        }
+        catch (Exception ex)
+        {
+            // Saved either way; only a running engine cares that it could not restart with the new speakers.
+            if (_backend.IsRunning)
+                Tray.Balloon("Senaryo uygulanamadı: " + (ex is BridgeException { Errors.Count: > 0 } be ? be.Errors[0] : ex.Message));
+        }
+        RefreshTrayScenarios();
+    }
+
+    private void SaveScenario(string id)
+    {
+        try
+        {
+            if (_backend.SaveScenarioFromCurrent(id)) Tray.Balloon("Senaryo şu anki açık/kapalı hoparlörlerle kaydedildi.");
+        }
+        catch (Exception ex) { Tray.Balloon("Senaryo kaydedilemedi: " + ex.Message); }
+        RefreshTrayScenarios();
     }
 
     private async Task ApplyProfileAsync(string id)

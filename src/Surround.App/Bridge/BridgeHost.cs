@@ -50,6 +50,7 @@ public sealed class BridgeHost : IDisposable
         _backend.DeviceRejoined += OnDeviceRejoined;
         _backend.DevicesRebound += OnDevicesRebound;
         _backend.ProfileApplied += OnProfileApplied;
+        _backend.ScenarioApplied += OnScenarioApplied;
         _backend.PhoneStatus += OnPhoneStatus;
         _backend.PhoneStartRequested += OnPhoneStart;
         _backend.VolumeChanged += OnVolume;
@@ -69,6 +70,10 @@ public sealed class BridgeHost : IDisposable
 
     /// <summary>Tray menu applied a profile to the stored config: the page adopts it (undo, toast, profile menu).</summary>
     private void OnProfileApplied(string id) => PushEvent("profileApplied", new { id });
+
+    /// <summary>Tray menu applied a scenario (speakers turned on/off in the stored config): the page follows it.</summary>
+    private void OnScenarioApplied(IReadOnlyDictionary<string, bool> mutes, string name) =>
+        PushEvent("scenarioApplied", new { name, mutes = mutes.Select(kv => new { id = kv.Key, mute = kv.Value }).ToList() });
 
     private void OnEngineState(EngineStateDto state) => PushEvent("engineState", state);
 
@@ -185,6 +190,7 @@ public sealed class BridgeHost : IDisposable
         _backend.DeviceRejoined -= OnDeviceRejoined;
         _backend.DevicesRebound -= OnDevicesRebound;
         _backend.ProfileApplied -= OnProfileApplied;
+        _backend.ScenarioApplied -= OnScenarioApplied;
         _backend.PhoneStatus -= OnPhoneStatus;
         _backend.PhoneStartRequested -= OnPhoneStart;
         _backend.VolumeChanged -= OnVolume;

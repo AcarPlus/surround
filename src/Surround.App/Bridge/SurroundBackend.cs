@@ -38,6 +38,8 @@ public sealed partial class SurroundBackend : IDisposable
     public event Action<SurroundConfig>? ConfigSaved;
     /// <summary>A profile was applied from the tray (not by the page), on a worker thread.</summary>
     public event Action<string>? ProfileApplied;
+    /// <summary>A scenario was applied from the tray: speaker id → muted (only the ones that changed) and its name, on a worker thread.</summary>
+    public event Action<IReadOnlyDictionary<string, bool>, string>? ScenarioApplied;
     /// <summary>The page asked to install the downloaded update; the window exits so the updater can run.</summary>
     public event Action? UpdateRestartRequested;
 
@@ -148,7 +150,7 @@ public sealed partial class SurroundBackend : IDisposable
         try { cfg = SurroundConfig.Parse(doc.GetRawText()); }
         catch (JsonException ex) { throw new BridgeException($"Yapılandırma okunamadı: {ex.Message}"); }
 
-        return await SaveCoreAsync(cfg, profileId: null);
+        return await SaveCoreAsync(cfg, edit: null);
     }
 
     /// <summary>
@@ -158,7 +160,7 @@ public sealed partial class SurroundBackend : IDisposable
     public async Task<bool> ApplyProfileAsync(string id)
     {
         bool applied = false;
-        try { await SaveCoreAsync(null, id, ok => applied = ok); }
+        try { await SaveCoreAsync(null, c => applied = ProfileCatalog.Apply(c, id)); }
         finally
         {
             // Saved even when applying to the live sound failed: the page must still follow the stored config.
@@ -174,18 +176,64 @@ public sealed partial class SurroundBackend : IDisposable
         return (ProfileCatalog.List(cfg), ProfileCatalog.ActiveId(cfg));
     }
 
-    private async Task<object?> SaveCoreAsync(SurroundConfig? cfg, string? profileId, Action<bool>? onApplied = null)
+    /// <summary>The scenarios (seeded on first use) and the one the current mutes match, for the tray menu.</summary>
+    public (List<Scenario> Scenarios, string? ActiveId) GetScenarios() => GetScenarios(_store.Load());
+
+    public (List<Scenario> Scenarios, string? ActiveId) GetScenarios(SurroundConfig cfg)
+    {
+        var list = _settings.Load().Scenarios;
+        if (list is null)
+        {
+            var seeded = ScenarioCatalog.Defaults(cfg);
+            list = _settings.Update(s => s with { Scenarios = s.Scenarios ?? seeded }).Scenarios!;
+        }
+        return (list, ScenarioCatalog.ActiveId(list, cfg));
+    }
+
+    /// <summary>
+    /// Tray menu: turns speakers on/off as the scenario says (positions, delays and gains untouched), saves and, when the
+    /// engine runs, plays it. Returns false for an unknown scenario. The page hears of it via <see cref="ScenarioApplied"/>.
+    /// </summary>
+    public async Task<bool> ApplyScenarioAsync(string id)
+    {
+        var (list, _) = GetScenarios();
+        if (list.FirstOrDefault(s => s.Id == id) is not { } sc) return false;
+        Dictionary<string, bool> changed = new();
+        try { await SaveCoreAsync(null, c => { changed = ScenarioCatalog.Apply(c, sc); return true; }); }
+        finally
+        {
+            // Saved even when the engine could not restart: the page must still follow the stored config.
+            if (changed.Count > 0) ScenarioApplied?.Invoke(changed, sc.Name);
+            AppLog.Info($"Senaryo: {sc.Name} ({changed.Count} hoparlör değişti)");
+        }
+        return true;
+    }
+
+    /// <summary>Tray menu: the scenario remembers which speakers are muted right now.</summary>
+    public bool SaveScenarioFromCurrent(string id)
+    {
+        var cfg = _store.Load();
+        var (list, _) = GetScenarios(cfg);
+        if (list.All(s => s.Id != id)) return false;
+        var muted = ScenarioCatalog.CurrentMuted(cfg).ToList();
+        _settings.Update(s => s with
+        {
+            Scenarios = (s.Scenarios ?? list).Select(x => x.Id == id ? x with { Muted = muted } : x).ToList(),
+        });
+        return true;
+    }
+
+    /// <param name="edit">Applied to the freshly loaded config under the gate (tray: profile, scenario); false = unknown, nothing saved.</param>
+    private async Task<object?> SaveCoreAsync(SurroundConfig? cfg, Func<SurroundConfig, bool>? edit)
     {
         await _gate.WaitAsync();
         try
         {
-            if (profileId is not null)
+            if (edit is not null)
             {
                 // Under the gate so a concurrent page save cannot slip in between load and save.
                 cfg = _store.Load();
-                bool ok = ProfileCatalog.Apply(cfg, profileId);
-                onApplied?.Invoke(ok);
-                if (!ok) return null;
+                if (!edit(cfg)) return null;
             }
             // Always persist: the UI edits continuously and the document is a draft until started.
             if (cfg is null) return null;
@@ -197,7 +245,7 @@ public sealed partial class SurroundBackend : IDisposable
             // (gliding, no restart, no dropout) and the file is written once the edits pause.
             // Started without absent devices (e.g. the Bluetooth speaker is off): the engine plays the config minus those
             // devices; their return is watched by the recovery loop, so the last known absent set is used, not a new probe.
-            if (_host.IsRunning && profileId is null && _recovery.State == RecoveryState.Running
+            if (_host.IsRunning && edit is null && _recovery.State == RecoveryState.Running
                 && LiveTarget(cfg) is { } live && live.EngineFingerprint() == _runningFingerprint)
             {
                 _store.SaveSoon(cfg);

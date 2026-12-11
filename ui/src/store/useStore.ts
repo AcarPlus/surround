@@ -709,6 +709,17 @@ export const useStore = create<State>()((set, get) => {
           if (!p) return
           get().selectProfile(id)
         })
+        // Tepsiden seçilen senaryo (Masa/Yatak): backend hoparlörleri açtı/kapattı; arayüz de aynı duruma geçer (geri alınabilir).
+        api.onScenarioApplied(({ name, mutes }) => {
+          const st = get()
+          if (!st.speakers.some((s) => s.id in mutes && s.mute !== mutes[s.id])) return
+          commit(
+            { speakers: st.speakers.map((s) => (s.id in mutes && s.mute !== mutes[s.id] ? { ...s, mute: mutes[s.id] } : s)) },
+            150,
+            `Senaryo: ${name}`,
+          )
+          get().showToast(`Senaryo: ${name}`, 2500)
+        })
       }
       // Ayar dosyası okunamadıysa backend varsayılanı yükledi ve eskisini yedekledi: bir kez haber ver.
       try {

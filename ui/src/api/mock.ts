@@ -533,6 +533,9 @@ export function createMockApi(): SurroundApi {
       profileListeners.add(cb)
       return () => profileListeners.delete(cb)
     },
+    onScenarioApplied() {
+      return () => {}
+    },
     async getVolume() {
       return { ...volume }
     },
