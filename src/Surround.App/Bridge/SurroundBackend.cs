@@ -187,6 +187,10 @@ public sealed partial class SurroundBackend : IDisposable
             var seeded = ScenarioCatalog.Defaults(cfg);
             list = _settings.Update(s => s with { Scenarios = s.Scenarios ?? seeded }).Scenarios!;
         }
+        else if (ScenarioCatalog.Migrate(list) is { } renamed)
+        {
+            list = _settings.Update(s => s with { Scenarios = s.Scenarios is { } cur ? ScenarioCatalog.Migrate(cur) ?? cur : renamed }).Scenarios!;
+        }
         return (list, ScenarioCatalog.ActiveId(list, cfg));
     }
 
@@ -206,6 +210,30 @@ public sealed partial class SurroundBackend : IDisposable
             if (changed.Count > 0) ScenarioApplied?.Invoke(changed, sc.Name);
             AppLog.Info($"Senaryo: {sc.Name} ({changed.Count} hoparlör değişti)");
         }
+        return true;
+    }
+
+    /// <summary>Tray menu: a new "Senaryo N" with the speakers on/off as they are now. Returns its name, null when the list is full.</summary>
+    public string? AddScenario()
+    {
+        var cfg = _store.Load();
+        var (list, _) = GetScenarios(cfg);
+        string? name = null;
+        _settings.Update(s =>
+        {
+            if (ScenarioCatalog.Add(s.Scenarios ?? list, cfg) is not { } next) return s;
+            name = next[^1].Name;
+            return s with { Scenarios = next };
+        });
+        return name;
+    }
+
+    /// <summary>Tray menu: removes a scenario (speakers stay as they are). False when unknown.</summary>
+    public bool DeleteScenario(string id)
+    {
+        var (list, _) = GetScenarios();
+        if (list.All(s => s.Id != id)) return false;
+        _settings.Update(s => s with { Scenarios = (s.Scenarios ?? list).Where(x => x.Id != id).ToList() });
         return true;
     }
 

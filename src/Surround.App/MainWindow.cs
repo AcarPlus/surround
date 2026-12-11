@@ -34,7 +34,7 @@ public sealed class MainWindow : Window
         {
             if (_tray is not null) return _tray;
             _tray = new TrayIcon(BringToFront, () => _ = ToggleEngineAsync(), id => _ = ApplyProfileAsync(id),
-                id => _ = ApplyScenarioAsync(id), SaveScenario, ExitApplication);
+                id => _ = ApplyScenarioAsync(id), SaveScenario, AddScenario, DeleteScenario, ExitApplication);
             RefreshTrayProfiles();
             RefreshTrayScenarios();
             var st = _backend.EngineState;
@@ -220,6 +220,23 @@ public sealed class MainWindow : Window
             if (_backend.SaveScenarioFromCurrent(id)) Tray.Balloon("Senaryo şu anki açık/kapalı hoparlörlerle kaydedildi.");
         }
         catch (Exception ex) { Tray.Balloon("Senaryo kaydedilemedi: " + ex.Message); }
+        RefreshTrayScenarios();
+    }
+
+    private void AddScenario()
+    {
+        try
+        {
+            if (_backend.AddScenario() is { } name) Tray.Balloon($"{name} eklendi (şu anki açık/kapalı hoparlörlerle).");
+        }
+        catch (Exception ex) { Tray.Balloon("Senaryo eklenemedi: " + ex.Message); }
+        RefreshTrayScenarios();
+    }
+
+    private void DeleteScenario(string id)
+    {
+        try { _backend.DeleteScenario(id); }
+        catch (Exception ex) { Tray.Balloon("Senaryo silinemedi: " + ex.Message); }
         RefreshTrayScenarios();
     }
 

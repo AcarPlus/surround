@@ -16,14 +16,18 @@ public sealed class TrayIcon : IDisposable
     private readonly ToolStripMenuItem _scenarios;
     private readonly Action<string> _selectScenario;
     private readonly Action<string> _saveScenario;
+    private readonly Action _addScenario;
+    private readonly Action<string> _deleteScenario;
     private bool _running;
 
     public TrayIcon(Action show, Action toggleEngine, Action<string> selectProfile, Action<string> selectScenario,
-        Action<string> saveScenario, Action exit)
+        Action<string> saveScenario, Action addScenario, Action<string> deleteScenario, Action exit)
     {
         _selectProfile = selectProfile;
         _selectScenario = selectScenario;
         _saveScenario = saveScenario;
+        _addScenario = addScenario;
+        _deleteScenario = deleteScenario;
         _scenarios = new ToolStripMenuItem("Senaryo") { Visible = false };
         _profiles = new ToolStripMenuItem("Profil") { Visible = false };
         _toggle = new ToolStripMenuItem("Başlat");
@@ -76,12 +80,13 @@ public sealed class TrayIcon : IDisposable
 
     /// <summary>
     /// Rebuilds the "Senaryo" submenu: one item per scenario (the one the current mutes match is ticked), then
-    /// "Şu anki durumu kaydet ▸" to make a scenario remember which speakers are on right now.
+    /// "Yeni senaryo ekle", "Şu anki durumu kaydet ▸" (a scenario remembers which speakers are on right now) and "Sil ▸".
     /// </summary>
     public void SetScenarios(IReadOnlyList<Surround.Engine.Config.Scenario> scenarios, string? activeId)
     {
         _scenarios.DropDownItems.Clear();
         var save = new ToolStripMenuItem("Şu anki açık/kapalı durumunu kaydet");
+        var delete = new ToolStripMenuItem("Sil");
         foreach (var sc in scenarios)
         {
             var id = sc.Id;
@@ -92,10 +97,23 @@ public sealed class TrayIcon : IDisposable
             var saveItem = new ToolStripMenuItem(name);
             saveItem.Click += (_, _) => _saveScenario(id);
             save.DropDownItems.Add(saveItem);
+            var deleteItem = new ToolStripMenuItem(name);
+            deleteItem.Click += (_, _) => _deleteScenario(id);
+            delete.DropDownItems.Add(deleteItem);
         }
-        _scenarios.DropDownItems.Add(new ToolStripSeparator());
-        _scenarios.DropDownItems.Add(save);
-        _scenarios.Visible = scenarios.Count > 0;
+        if (scenarios.Count > 0) _scenarios.DropDownItems.Add(new ToolStripSeparator());
+        var add = new ToolStripMenuItem("Yeni senaryo ekle (şu anki hoparlörlerle)")
+        {
+            Enabled = scenarios.Count < Surround.Engine.Config.ScenarioCatalog.MaxCount,
+        };
+        add.Click += (_, _) => _addScenario();
+        _scenarios.DropDownItems.Add(add);
+        if (scenarios.Count > 0)
+        {
+            _scenarios.DropDownItems.Add(save);
+            _scenarios.DropDownItems.Add(delete);
+        }
+        _scenarios.Visible = true;
         var active = scenarios.FirstOrDefault(s => s.Id == activeId);
         _scenarios.Text = active is null ? "Senaryo" : $"Senaryo: {active.Name.Replace("&", "&&")}";
     }

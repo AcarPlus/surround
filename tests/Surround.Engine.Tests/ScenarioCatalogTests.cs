@@ -4,7 +4,7 @@ namespace Surround.Engine.Tests;
 
 public class ScenarioCatalogTests
 {
-    // Sample room: two speakers on the HDMI "2.1" device (the 2.0 behind the bed), the Beats as center.
+    // Sample room: two speakers on the HDMI "2.1" device (rear pair), a Bluetooth speaker as center.
     private const string Json = """
     {
       "source": { "deviceId": "SRC", "mode": "loopback" },
@@ -21,7 +21,7 @@ public class ScenarioCatalogTests
     public void DefaultsMuteEverythingOffTheCenterDeviceAtTheDesk()
     {
         var list = ScenarioCatalog.Defaults(SurroundConfig.Parse(Json));
-        Assert.Equal(["Masa", "Yatak"], list.Select(s => s.Name));
+        Assert.Equal(["Senaryo 1", "Senaryo 2"], list.Select(s => s.Name));
         Assert.Equal(["r", "l"], list[0].Muted);
         Assert.Empty(list[1].Muted);
     }
@@ -43,13 +43,13 @@ public class ScenarioCatalogTests
     {
         var cfg = SurroundConfig.Parse(Json);
         var list = ScenarioCatalog.Defaults(cfg);
-        Assert.Equal(ScenarioCatalog.DeskId, ScenarioCatalog.ActiveId(list, cfg));
+        Assert.Equal(ScenarioCatalog.FirstId, ScenarioCatalog.ActiveId(list, cfg));
 
         cfg.Speakers[0].Mute = false;
         Assert.Null(ScenarioCatalog.ActiveId(list, cfg));
 
         cfg.Speakers[1].Mute = false;
-        Assert.Equal(ScenarioCatalog.BedId, ScenarioCatalog.ActiveId(list, cfg));
+        Assert.Equal(ScenarioCatalog.SecondId, ScenarioCatalog.ActiveId(list, cfg));
     }
 
     [Fact]
@@ -58,7 +58,7 @@ public class ScenarioCatalogTests
         var cfg = SurroundConfig.Parse(Json);
         var list = ScenarioCatalog.Defaults(cfg);
 
-        var changed = ScenarioCatalog.Apply(cfg, list[1]); // Yatak
+        var changed = ScenarioCatalog.Apply(cfg, list[1]); // Senaryo 2
         Assert.Equal(new Dictionary<string, bool> { ["r"] = false, ["l"] = false }, changed);
         Assert.All(cfg.Speakers, s => Assert.False(s.Mute));
         // Positions, delays and gains stay as calibrated.
@@ -67,7 +67,7 @@ public class ScenarioCatalogTests
 
         Assert.Empty(ScenarioCatalog.Apply(cfg, list[1]));
 
-        changed = ScenarioCatalog.Apply(cfg, list[0]); // Masa
+        changed = ScenarioCatalog.Apply(cfg, list[0]); // Senaryo 1
         Assert.Equal(new Dictionary<string, bool> { ["r"] = true, ["l"] = true }, changed);
         Assert.False(cfg.Speakers[2].Mute);
     }
@@ -89,5 +89,36 @@ public class ScenarioCatalogTests
             Assert.Equal(2, store.Load().Scenarios!.Count);
         }
         finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact]
+    public void OldPersonalNamesAreRenamed()
+    {
+        var old = new List<Scenario>
+        {
+            new() { Id = "masa", Name = "Masa", Muted = ["r"] },
+            new() { Id = "yatak", Name = "Yatak" },
+            new() { Id = "x", Name = "Masa" },
+        };
+        var list = ScenarioCatalog.Migrate(old)!;
+        Assert.Equal(["Senaryo 1", "Senaryo 2", "Masa"], list.Select(s => s.Name));
+        Assert.Equal(["r"], list[0].Muted);
+        Assert.Null(ScenarioCatalog.Migrate(list));
+    }
+
+    [Fact]
+    public void AddNamesTheNextNumberAndKeepsCurrentMutes()
+    {
+        var cfg = SurroundConfig.Parse(Json);
+        var list = ScenarioCatalog.Defaults(cfg);
+        list.RemoveAt(0); // only "Senaryo 2" left
+        var next = ScenarioCatalog.Add(list, cfg)!;
+        Assert.Equal(["Senaryo 2", "Senaryo 3"], next.Select(s => s.Name));
+        Assert.Equal(["l", "r"], next[1].Muted.Order());
+        Assert.NotEqual(next[0].Id, next[1].Id);
+        Assert.Equal("Senaryo 1", ScenarioCatalog.NextName([]));
+
+        var full = Enumerable.Range(0, ScenarioCatalog.MaxCount).Select(i => new Scenario { Id = $"i{i}", Name = $"Senaryo {i + 1}" }).ToList();
+        Assert.Null(ScenarioCatalog.Add(full, cfg));
     }
 }
