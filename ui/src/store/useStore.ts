@@ -709,12 +709,20 @@ export const useStore = create<State>()((set, get) => {
           if (!p) return
           get().selectProfile(id)
         })
-        // Tepsiden seçilen senaryo: backend hoparlörleri açtı/kapattı; arayüz de aynı duruma geçer (geri alınabilir).
-        api.onScenarioApplied(({ name, mutes }) => {
+        // Tepsiden seçilen senaryo: backend hoparlörleri açıp kapattı ve kazançlarını ayarladı; arayüz de aynı duruma geçer (geri alınabilir).
+        api.onScenarioApplied(({ name, speakers: changes }) => {
           const st = get()
-          if (!st.speakers.some((s) => s.id in mutes && s.mute !== mutes[s.id])) return
+          const differs = (s: Speaker) => {
+            const c = changes[s.id]
+            return !!c && (s.mute !== c.mute || s.gainDb !== c.gainDb)
+          }
+          if (!st.speakers.some(differs)) return
+          // Otomatik kazanç yeniden hesaplanıp senaryonunkini ezmesin: kazancı değişen hoparlör elle ayarlı sayılır.
+          const auto = { ...st.auto }
+          for (const s of st.speakers)
+            if (differs(s) && s.gainDb !== changes[s.id].gainDb) auto[s.id] = { delay: auto[s.id]?.delay ?? true, gain: false }
           commit(
-            { speakers: st.speakers.map((s) => (s.id in mutes && s.mute !== mutes[s.id] ? { ...s, mute: mutes[s.id] } : s)) },
+            { auto, speakers: st.speakers.map((s) => (differs(s) ? { ...s, ...changes[s.id] } : s)) },
             150,
             `Senaryo: ${name}`,
           )

@@ -5,6 +5,7 @@ import type {
   CalibrationResult,
   CableSetupResult,
   PhoneLinkStatus,
+  ScenarioApplied,
   Config,
   Device,
   EngineInfo,
@@ -85,8 +86,8 @@ export interface SurroundApi {
   onPhoneStart(cb: () => void): () => void
   /** Tepsi menüsünden bir profil seçildi; backend onu kayıtlı yapılandırmaya zaten uyguladı. */
   onProfileApplied(cb: (id: string) => void): () => void
-  /** Tepsi menüsünden bir senaryo seçildi; backend hoparlörleri kayıtlı yapılandırmada açtı/kapattı (yalnız değişenler). */
-  onScenarioApplied(cb: (e: { name: string; mutes: Record<string, boolean> }) => void): () => void
+  /** Tepsi menüsünden bir senaryo seçildi; backend hoparlörlerin açık/kapalı durumunu ve kazancını kayıtlı yapılandırmada değiştirdi (yalnız değişenler). */
+  onScenarioApplied(cb: (e: ScenarioApplied) => void): () => void
   /** "Eksik cihaz olmadan başlat"tan sonra eksik cihaz geri geldi ve motora eklendi (cihaz adları). */
   onDeviceRejoined(cb: (names: string[]) => void): () => void
   /** Kayıtlı bir cihaz Windows'ta yeni kimlikle (aynı adla) bulundu; backend config'i güncelledi (eski kimlik → yeni). */

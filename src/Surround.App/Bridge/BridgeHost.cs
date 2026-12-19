@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
+using Surround.Engine.Config;
 
 namespace Surround.Desktop.Bridge;
 
@@ -71,9 +72,9 @@ public sealed class BridgeHost : IDisposable
     /// <summary>Tray menu applied a profile to the stored config: the page adopts it (undo, toast, profile menu).</summary>
     private void OnProfileApplied(string id) => PushEvent("profileApplied", new { id });
 
-    /// <summary>Tray menu applied a scenario (speakers turned on/off in the stored config): the page follows it.</summary>
-    private void OnScenarioApplied(IReadOnlyDictionary<string, bool> mutes, string name) =>
-        PushEvent("scenarioApplied", new { name, mutes = mutes.Select(kv => new { id = kv.Key, mute = kv.Value }).ToList() });
+    /// <summary>Tray menu applied a scenario (mutes and gains in the stored config): the page follows it.</summary>
+    private void OnScenarioApplied(IReadOnlyDictionary<string, ScenarioChange> changes, string name) =>
+        PushEvent("scenarioApplied", new { name, speakers = changes.Select(kv => new { id = kv.Key, mute = kv.Value.Mute, gainDb = kv.Value.GainDb }).ToList() });
 
     private void OnEngineState(EngineStateDto state) => PushEvent("engineState", state);
 

@@ -11,6 +11,7 @@ import {
   type LevelFrame,
   type PhoneLinkStatus,
   type CableSetupResult,
+  type ScenarioApplied,
   type SinkStatus,
   type UpdateState,
   type VolumeState,
@@ -93,7 +94,7 @@ export function createBridgeApi(): SurroundApi {
   const stateListeners = new Set<(s: EngineState) => void>()
   const calibrationListeners = new Set<(p: CalibrationProgress) => void>()
   const profileListeners = new Set<(id: string) => void>()
-  const scenarioListeners = new Set<(e: { name: string; mutes: Record<string, boolean> }) => void>()
+  const scenarioListeners = new Set<(e: ScenarioApplied) => void>()
   const rejoinListeners = new Set<(names: string[]) => void>()
   const reboundListeners = new Set<(map: Record<string, string>) => void>()
   const phoneListeners = new Set<(s: PhoneLinkStatus) => void>()
@@ -175,14 +176,15 @@ export function createBridgeApi(): SurroundApi {
           break
         }
         case 'scenarioApplied': {
-          const list: unknown[] = Array.isArray(msg.data?.mutes) ? msg.data.mutes : []
-          const mutes: Record<string, boolean> = {}
+          const list: unknown[] = Array.isArray(msg.data?.speakers) ? msg.data.speakers : []
+          const speakers: ScenarioApplied['speakers'] = {}
           for (const x of list) {
-            const v = x as { id?: unknown; mute?: unknown }
-            if (typeof v?.id === 'string' && typeof v?.mute === 'boolean') mutes[v.id] = v.mute
+            const v = x as { id?: unknown; mute?: unknown; gainDb?: unknown }
+            if (typeof v?.id === 'string' && typeof v?.mute === 'boolean' && typeof v?.gainDb === 'number')
+              speakers[v.id] = { mute: v.mute, gainDb: v.gainDb }
           }
           const name = typeof msg.data?.name === 'string' ? msg.data.name : ''
-          if (Object.keys(mutes).length) scenarioListeners.forEach((cb) => cb({ name, mutes }))
+          if (Object.keys(speakers).length) scenarioListeners.forEach((cb) => cb({ name, speakers }))
           break
         }
       }

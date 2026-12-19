@@ -217,7 +217,7 @@ public sealed class MainWindow : Window
     {
         try
         {
-            if (_backend.SaveScenarioFromCurrent(id)) Tray.Balloon("Senaryo şu anki açık/kapalı hoparlörlerle kaydedildi.");
+            if (_backend.SaveScenarioFromCurrent(id)) Tray.Balloon("Senaryo şu anki hoparlör durumu ve ses seviyeleriyle kaydedildi.");
         }
         catch (Exception ex) { Tray.Balloon("Senaryo kaydedilemedi: " + ex.Message); }
         RefreshTrayScenarios();
@@ -227,7 +227,7 @@ public sealed class MainWindow : Window
     {
         try
         {
-            if (_backend.AddScenario() is { } name) Tray.Balloon($"{name} eklendi (şu anki açık/kapalı hoparlörlerle).");
+            if (_backend.AddScenario() is { } name) Tray.Balloon($"{name} eklendi (şu anki hoparlör durumu ve ses seviyeleriyle).");
         }
         catch (Exception ex) { Tray.Balloon("Senaryo eklenemedi: " + ex.Message); }
         RefreshTrayScenarios();

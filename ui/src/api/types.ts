@@ -348,6 +348,12 @@ export interface EngineInfo {
   upmixLatencyMs: number
 }
 
+/** Tepsiden uygulanan senaryo: yalnız değişen hoparlörlerin yeni durumu (hoparlör kimliği → açık/kapalı + kazanç). */
+export interface ScenarioApplied {
+  name: string
+  speakers: Record<string, { mute: boolean; gainDb: number }>
+}
+
 /**
  * Motorun çalışma durumu (`engineState` olayı). `waiting`: bir cihaz çıkarıldı / biçimi değişti / akış koptu; motor durdu
  * ve gereken cihazlar geri gelince kayıtlı yapılandırmayla kendiliğinden yeniden başlar (Durdur beklemeyi bitirir).

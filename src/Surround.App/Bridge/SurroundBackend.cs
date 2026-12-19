@@ -38,8 +38,8 @@ public sealed partial class SurroundBackend : IDisposable
     public event Action<SurroundConfig>? ConfigSaved;
     /// <summary>A profile was applied from the tray (not by the page), on a worker thread.</summary>
     public event Action<string>? ProfileApplied;
-    /// <summary>A scenario was applied from the tray: speaker id → muted (only the ones that changed) and its name, on a worker thread.</summary>
-    public event Action<IReadOnlyDictionary<string, bool>, string>? ScenarioApplied;
+    /// <summary>A scenario was applied from the tray: speaker id → new state (only the ones that changed) and its name, on a worker thread.</summary>
+    public event Action<IReadOnlyDictionary<string, ScenarioChange>, string>? ScenarioApplied;
     /// <summary>The page asked to install the downloaded update; the window exits so the updater can run.</summary>
     public event Action? UpdateRestartRequested;
 
@@ -181,7 +181,8 @@ public sealed partial class SurroundBackend : IDisposable
 
     public (List<Scenario> Scenarios, string? ActiveId) GetScenarios(SurroundConfig cfg)
     {
-        var list = _settings.Load().Scenarios;
+        var settings = _settings.Load();
+        var list = settings.Scenarios;
         if (list is null)
         {
             var seeded = ScenarioCatalog.Defaults(cfg);
@@ -191,19 +192,31 @@ public sealed partial class SurroundBackend : IDisposable
         {
             list = _settings.Update(s => s with { Scenarios = s.Scenarios is { } cur ? ScenarioCatalog.Migrate(cur) ?? cur : renamed }).Scenarios!;
         }
-        return (list, ScenarioCatalog.ActiveId(list, cfg));
+        return (list, ScenarioCatalog.ActiveId(list, cfg, settings.ActiveScenarioId));
     }
 
     /// <summary>
-    /// Tray menu: turns speakers on/off as the scenario says (positions, delays and gains untouched), saves and, when the
-    /// engine runs, plays it. Returns false for an unknown scenario. The page hears of it via <see cref="ScenarioApplied"/>.
+    /// Tray menu: turns speakers on/off and sets their gains as the scenario says (positions and delays untouched), saves
+    /// and, when the engine runs, plays it. The scenario being left remembers its current gains first. Returns false for an unknown scenario. The page hears of it via <see cref="ScenarioApplied"/>.
     /// </summary>
     public async Task<bool> ApplyScenarioAsync(string id)
     {
         var (list, _) = GetScenarios();
         if (list.FirstOrDefault(s => s.Id == id) is not { } sc) return false;
-        Dictionary<string, bool> changed = new();
-        try { await SaveCoreAsync(null, c => { changed = ScenarioCatalog.Apply(c, sc); return true; }); }
+        Dictionary<string, ScenarioChange> changed = new();
+        try
+        {
+            await SaveCoreAsync(null, c =>
+            {
+                var next = _settings.Update(s => s with
+                {
+                    Scenarios = ScenarioCatalog.Capture(s.Scenarios ?? list, c, s.ActiveScenarioId),
+                    ActiveScenarioId = id,
+                });
+                changed = ScenarioCatalog.Apply(c, next.Scenarios!.FirstOrDefault(s => s.Id == id) ?? sc);
+                return true;
+            });
+        }
         finally
         {
             // Saved even when the engine could not restart: the page must still follow the stored config.
@@ -213,7 +226,7 @@ public sealed partial class SurroundBackend : IDisposable
         return true;
     }
 
-    /// <summary>Tray menu: a new "Senaryo N" with the speakers on/off as they are now. Returns its name, null when the list is full.</summary>
+    /// <summary>Tray menu: a new "Senaryo N" with the mutes and gains as they are now; it becomes the active one. Returns its name, null when the list is full.</summary>
     public string? AddScenario()
     {
         var cfg = _store.Load();
@@ -221,9 +234,9 @@ public sealed partial class SurroundBackend : IDisposable
         string? name = null;
         _settings.Update(s =>
         {
-            if (ScenarioCatalog.Add(s.Scenarios ?? list, cfg) is not { } next) return s;
+            if (ScenarioCatalog.Add(ScenarioCatalog.Capture(s.Scenarios ?? list, cfg, s.ActiveScenarioId), cfg) is not { } next) return s;
             name = next[^1].Name;
-            return s with { Scenarios = next };
+            return s with { Scenarios = next, ActiveScenarioId = next[^1].Id };
         });
         return name;
     }
@@ -237,16 +250,18 @@ public sealed partial class SurroundBackend : IDisposable
         return true;
     }
 
-    /// <summary>Tray menu: the scenario remembers which speakers are muted right now.</summary>
+    /// <summary>Tray menu: the scenario remembers the mutes and gains of right now and becomes the active one.</summary>
     public bool SaveScenarioFromCurrent(string id)
     {
         var cfg = _store.Load();
         var (list, _) = GetScenarios(cfg);
         if (list.All(s => s.Id != id)) return false;
         var muted = ScenarioCatalog.CurrentMuted(cfg).ToList();
+        var gains = ScenarioCatalog.CurrentGains(cfg);
         _settings.Update(s => s with
         {
-            Scenarios = (s.Scenarios ?? list).Select(x => x.Id == id ? x with { Muted = muted } : x).ToList(),
+            Scenarios = (s.Scenarios ?? list).Select(x => x.Id == id ? x with { Muted = muted, Gains = gains } : x).ToList(),
+            ActiveScenarioId = id,
         });
         return true;
     }

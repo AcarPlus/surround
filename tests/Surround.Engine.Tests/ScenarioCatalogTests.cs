@@ -53,13 +53,13 @@ public class ScenarioCatalogTests
     }
 
     [Fact]
-    public void ApplyOnlyTogglesMuteAndReportsChanges()
+    public void ApplyWithoutRecordedGainsOnlyTogglesMute()
     {
         var cfg = SurroundConfig.Parse(Json);
         var list = ScenarioCatalog.Defaults(cfg);
 
         var changed = ScenarioCatalog.Apply(cfg, list[1]); // Senaryo 2
-        Assert.Equal(new Dictionary<string, bool> { ["r"] = false, ["l"] = false }, changed);
+        Assert.Equal(new Dictionary<string, ScenarioChange> { ["r"] = new(false, 12), ["l"] = new(false, 12) }, changed);
         Assert.All(cfg.Speakers, s => Assert.False(s.Mute));
         // Positions, delays and gains stay as calibrated.
         Assert.Equal(43.84, cfg.Speakers[0].DelayMs);
@@ -68,8 +68,76 @@ public class ScenarioCatalogTests
         Assert.Empty(ScenarioCatalog.Apply(cfg, list[1]));
 
         changed = ScenarioCatalog.Apply(cfg, list[0]); // Senaryo 1
-        Assert.Equal(new Dictionary<string, bool> { ["r"] = true, ["l"] = true }, changed);
+        Assert.Equal(new Dictionary<string, ScenarioChange> { ["r"] = new(true, 12), ["l"] = new(true, 12) }, changed);
         Assert.False(cfg.Speakers[2].Mute);
+    }
+
+    private static double Gain(SurroundConfig cfg, string id) => cfg.Speakers.Single(s => ScenarioCatalog.SpeakerId(s) == id).GainDb;
+
+    /// <summary>What the tray does: the scenario being left keeps its gains, then the new one is applied.</summary>
+    private static List<Scenario> Switch(List<Scenario> list, SurroundConfig cfg, ref string? last, string to)
+    {
+        list = ScenarioCatalog.Capture(list, cfg, last);
+        ScenarioCatalog.Apply(cfg, list.Single(s => s.Id == to));
+        last = to;
+        return list;
+    }
+
+    [Fact]
+    public void EachScenarioKeepsItsOwnGains()
+    {
+        var cfg = SurroundConfig.Parse(Json); // Senaryo 1, center at 0 dB
+        var list = ScenarioCatalog.Defaults(cfg);
+        string? last = null;
+
+        list = Switch(list, cfg, ref last, ScenarioCatalog.SecondId);
+        cfg.Speakers[2].GainDb = -16; // set while Senaryo 2 plays
+
+        list = Switch(list, cfg, ref last, ScenarioCatalog.FirstId);
+        Assert.Equal(0, Gain(cfg, "c"));
+
+        list = Switch(list, cfg, ref last, ScenarioCatalog.SecondId);
+        Assert.Equal(-16, Gain(cfg, "c"));
+        Assert.Equal(12, Gain(cfg, "r"));
+        Assert.Equal(12, Gain(cfg, "l"));
+
+        // Choosing the active one again keeps an edit instead of undoing it.
+        cfg.Speakers[2].GainDb = -10;
+        Switch(list, cfg, ref last, ScenarioCatalog.SecondId);
+        Assert.Equal(-10, Gain(cfg, "c"));
+    }
+
+    [Fact]
+    public void AGainSetByAScenarioIsNoLongerAutomatic()
+    {
+        var cfg = SurroundConfig.Parse(Json.Replace("\"id\": \"c\",", "\"id\": \"c\", \"auto\": { \"delay\": false, \"gain\": true },"));
+        ScenarioCatalog.Apply(cfg, new Scenario { Muted = ["r", "l"], Gains = new() { ["c"] = 0 } });
+        Assert.True(cfg.Speakers[2].Extra!["auto"].GetProperty("gain").GetBoolean()); // nothing changed
+        ScenarioCatalog.Apply(cfg, new Scenario { Muted = ["r", "l"], Gains = new() { ["c"] = -16 } });
+        var auto = SurroundConfig.Parse(cfg.ToJson()).Speakers[2].Extra!["auto"];
+        Assert.False(auto.GetProperty("gain").GetBoolean());
+        Assert.False(auto.GetProperty("delay").GetBoolean());
+    }
+
+    [Fact]
+    public void RecordedGainsAreNotOverwrittenByAScenarioThatOnlyLooksActive()
+    {
+        var cfg = SurroundConfig.Parse(Json);
+        List<Scenario> list =
+        [
+            new() { Id = "a", Muted = ["r", "l"], Gains = new() { ["c"] = -3 } },
+            new() { Id = "b", Muted = ["r", "l"], Gains = new() { ["c"] = -6 } },
+        ];
+        // Never applied: the mutes match by chance, the recorded gains stay.
+        Assert.Equal(-3, ScenarioCatalog.Capture(list, cfg, null)[0].Gains!["c"]);
+        // Same mutes, different gains: the one applied last is the active one and the only one that is updated.
+        Assert.Equal("b", ScenarioCatalog.ActiveId(list, cfg, "b"));
+        var next = ScenarioCatalog.Capture(list, cfg, "b");
+        Assert.Equal(-3, next[0].Gains!["c"]);
+        Assert.Equal(0, next[1].Gains!["c"]);
+        // Its mutes no longer match: the gains belong to no scenario.
+        cfg.Speakers[0].Mute = false;
+        Assert.Equal(-6, ScenarioCatalog.Capture(list, cfg, "b")[1].Gains!["c"]);
     }
 
     [Fact]
@@ -81,12 +149,16 @@ public class ScenarioCatalogTests
             var store = new AppSettingsStore(Path.Combine(dir, "app.json"));
             Assert.Null(store.Load().Scenarios);
             var list = ScenarioCatalog.Defaults(SurroundConfig.Parse(Json));
-            store.Update(s => s with { Scenarios = list });
+            list[1] = list[1] with { Gains = new() { ["c"] = -16, ["r"] = 12 } };
+            store.Update(s => s with { Scenarios = list, ActiveScenarioId = list[1].Id });
             var back = store.Load().Scenarios!;
             Assert.Equal(list.Select(s => (s.Id, s.Name, string.Join(",", s.Muted))), back.Select(s => (s.Id, s.Name, string.Join(",", s.Muted))));
+            Assert.Null(back[0].Gains);
+            Assert.Equal(list[1].Gains, back[1].Gains);
             // The page's settings save keeps them.
             store.Update(s => s.WithUserSettings(new AppSettings { MinimizeToTray = false }));
             Assert.Equal(2, store.Load().Scenarios!.Count);
+            Assert.Equal(list[1].Id, store.Load().ActiveScenarioId);
         }
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
@@ -115,6 +187,7 @@ public class ScenarioCatalogTests
         var next = ScenarioCatalog.Add(list, cfg)!;
         Assert.Equal(["Senaryo 2", "Senaryo 3"], next.Select(s => s.Name));
         Assert.Equal(["l", "r"], next[1].Muted.Order());
+        Assert.Equal(ScenarioCatalog.CurrentGains(cfg), next[1].Gains);
         Assert.NotEqual(next[0].Id, next[1].Id);
         Assert.Equal("Senaryo 1", ScenarioCatalog.NextName([]));
 

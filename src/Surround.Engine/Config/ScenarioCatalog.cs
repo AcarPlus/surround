@@ -3,8 +3,8 @@ using System.Text.Json;
 namespace Surround.Engine.Config;
 
 /// <summary>
-/// A listening scenario (tray menu "Senaryo"): which speakers are muted. Positions, delays and gains are left alone;
-/// switching only turns speakers on or off (e.g. "Senaryo 1": rear speakers off, "Senaryo 2": everything on).
+/// A listening scenario (tray menu "Senaryo"): which speakers are muted and how loud each one is. Positions and delays
+/// are left alone (e.g. "Senaryo 1": rear speakers off, "Senaryo 2": everything on, front quieter).
 /// </summary>
 public sealed record Scenario
 {
@@ -12,7 +12,12 @@ public sealed record Scenario
     public string Name { get; init; } = "";
     /// <summary>Speaker ids (config <c>speakers[].id</c>) muted in this scenario; every other speaker is on.</summary>
     public List<string> Muted { get; init; } = new();
+    /// <summary>Speaker id → gain (dB) in this scenario; null until first recorded. Speakers not listed keep their gain.</summary>
+    public Dictionary<string, double>? Gains { get; init; }
 }
+
+/// <summary>A speaker's state after a scenario changed it.</summary>
+public sealed record ScenarioChange(bool Mute, double GainDb);
 
 /// <summary>Builds, matches and applies <see cref="Scenario"/>s against a <see cref="SurroundConfig"/>.</summary>
 public static class ScenarioCatalog
@@ -67,11 +72,11 @@ public static class ScenarioCatalog
         return NamePrefix + (max + 1);
     }
 
-    /// <summary>A new scenario remembering the speakers muted right now, appended to <paramref name="list"/>; null when full.</summary>
+    /// <summary>A new scenario remembering the mutes and gains of right now, appended to <paramref name="list"/>; null when full.</summary>
     public static List<Scenario>? Add(IReadOnlyList<Scenario> list, SurroundConfig cfg)
     {
         if (list.Count >= MaxCount) return null;
-        var sc = new Scenario { Id = "s-" + Guid.NewGuid().ToString("N")[..8], Name = NextName(list), Muted = CurrentMuted(cfg).ToList() };
+        var sc = new Scenario { Id = "s-" + Guid.NewGuid().ToString("N")[..8], Name = NextName(list), Muted = CurrentMuted(cfg).ToList(), Gains = CurrentGains(cfg) };
         return [.. list, sc];
     }
 
@@ -79,33 +84,77 @@ public static class ScenarioCatalog
     public static HashSet<string> CurrentMuted(SurroundConfig cfg) =>
         cfg.Speakers.Where(s => s.Mute).Select(SpeakerId).OfType<string>().ToHashSet();
 
-    /// <summary>The scenario whose mute set equals the config's (ids of removed speakers ignored), or null.</summary>
-    public static string? ActiveId(IReadOnlyList<Scenario> scenarios, SurroundConfig cfg)
+    /// <summary>Every speaker's gain right now (speaker id → dB).</summary>
+    public static Dictionary<string, double> CurrentGains(SurroundConfig cfg)
     {
-        var ids = cfg.Speakers.Select(SpeakerId).OfType<string>().ToHashSet();
-        var current = CurrentMuted(cfg);
-        foreach (var sc in scenarios)
-            if (sc.Muted.Where(ids.Contains).ToHashSet().SetEquals(current)) return sc.Id;
-        return null;
+        var gains = new Dictionary<string, double>();
+        foreach (var s in cfg.Speakers)
+            if (SpeakerId(s) is { } id) gains[id] = s.GainDb;
+        return gains;
     }
 
     /// <summary>
-    /// Mutes the scenario's speakers and unmutes the others. Returns the speakers whose state changed (id → muted);
-    /// empty when the config already matched.
+    /// The scenario whose mute set equals the config's (ids of removed speakers ignored), or null. Scenarios may differ
+    /// in gains only, so the one applied last (<paramref name="lastId"/>) wins when several match.
     /// </summary>
-    public static Dictionary<string, bool> Apply(SurroundConfig cfg, Scenario scenario)
+    public static string? ActiveId(IReadOnlyList<Scenario> scenarios, SurroundConfig cfg, string? lastId = null)
+    {
+        var ids = cfg.Speakers.Select(SpeakerId).OfType<string>().ToHashSet();
+        var current = CurrentMuted(cfg);
+        string? first = null;
+        foreach (var sc in scenarios)
+        {
+            if (!sc.Muted.Where(ids.Contains).ToHashSet().SetEquals(current)) continue;
+            if (sc.Id == lastId) return sc.Id;
+            first ??= sc.Id;
+        }
+        return first;
+    }
+
+    /// <summary>
+    /// Before leaving the active scenario: it remembers the gains of right now, so levels set while it was on come back
+    /// with it. A scenario that merely has the same mutes (not applied last) only takes them when it has none yet.
+    /// </summary>
+    public static List<Scenario> Capture(IReadOnlyList<Scenario> scenarios, SurroundConfig cfg, string? lastId)
+    {
+        var active = ActiveId(scenarios, cfg, lastId);
+        return scenarios
+            .Select(s => s.Id == active && (s.Id == lastId || s.Gains is null) ? s with { Gains = CurrentGains(cfg) } : s)
+            .ToList();
+    }
+
+    /// <summary>
+    /// Mutes the scenario's speakers, unmutes the others and sets the recorded gains. Returns the speakers whose state
+    /// changed (id → new state); empty when the config already matched.
+    /// </summary>
+    public static Dictionary<string, ScenarioChange> Apply(SurroundConfig cfg, Scenario scenario)
     {
         var muted = scenario.Muted.ToHashSet();
-        var changed = new Dictionary<string, bool>();
+        var changed = new Dictionary<string, ScenarioChange>();
         foreach (var s in cfg.Speakers)
         {
             if (SpeakerId(s) is not { } id) continue;
             bool mute = muted.Contains(id);
-            if (s.Mute == mute) continue;
+            double gain = scenario.Gains is not null && scenario.Gains.TryGetValue(id, out var g) ? g : s.GainDb;
+            if (s.Mute == mute && s.GainDb == gain) continue;
             s.Mute = mute;
-            changed[id] = mute;
+            if (s.GainDb != gain)
+            {
+                s.GainDb = gain;
+                SetGainManual(s);
+            }
+            changed[id] = new ScenarioChange(mute, gain);
         }
         return changed;
+    }
+
+    /// <summary>The page recomputes gains marked automatic (<c>auto.gain</c>); one set by a scenario must not be.</summary>
+    private static void SetGainManual(SpeakerConfig s)
+    {
+        if (s.Extra is null) return;
+        bool delay = !(s.Extra.TryGetValue("auto", out var a) && a.ValueKind == JsonValueKind.Object
+            && a.TryGetProperty("delay", out var d) && d.ValueKind == JsonValueKind.False);
+        s.Extra["auto"] = JsonSerializer.SerializeToElement(new { delay, gain = false });
     }
 
     private static string? Str(SpeakerConfig s, string name) =>

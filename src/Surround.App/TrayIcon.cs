@@ -80,12 +80,12 @@ public sealed class TrayIcon : IDisposable
 
     /// <summary>
     /// Rebuilds the "Senaryo" submenu: one item per scenario (the one the current mutes match is ticked), then
-    /// "Yeni senaryo ekle", "Şu anki durumu kaydet ▸" (a scenario remembers which speakers are on right now) and "Sil ▸".
+    /// "Yeni senaryo ekle", "Şu anki durumu kaydet ▸" (a scenario remembers the mutes and gains of right now) and "Sil ▸".
     /// </summary>
     public void SetScenarios(IReadOnlyList<Surround.Engine.Config.Scenario> scenarios, string? activeId)
     {
         _scenarios.DropDownItems.Clear();
-        var save = new ToolStripMenuItem("Şu anki açık/kapalı durumunu kaydet");
+        var save = new ToolStripMenuItem("Şu anki durumu kaydet (açık/kapalı + ses)");
         var delete = new ToolStripMenuItem("Sil");
         foreach (var sc in scenarios)
         {
