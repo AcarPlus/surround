@@ -23,6 +23,7 @@ public sealed class MainWindow : Window
     private BridgeHost? _bridge;
     private string? _devOrigin;
     private TrayIcon? _tray;
+    private readonly RemoteControl _remote;
 
     /// <summary>
     /// The notification-area icon, created on first use (UI thread only). The constructor queues its creation behind
@@ -104,6 +105,8 @@ public sealed class MainWindow : Window
             }
             catch (Exception ex) { Tray.Balloon("Güncelleme başlatılamadı: " + ex.Message); }
         });
+
+        _remote = new RemoteControl(NextScenarioAsync);
 
         Loaded += async (_, _) => await InitializeWebAsync();
         ContentRendered += (_, _) => StartupTrace.Mark("shown");
@@ -211,6 +214,17 @@ public sealed class MainWindow : Window
                 Tray.Balloon("Senaryo uygulanamadı: " + (ex is BridgeException { Errors.Count: > 0 } be ? be.Errors[0] : ex.Message));
         }
         RefreshTrayScenarios();
+    }
+
+    /// <summary>Another program asked for the next scenario (on a worker thread). Returns its name, null when there is none.</summary>
+    private async Task<string?> NextScenarioAsync()
+    {
+        if (_backend.NextScenario() is not { } next) return null;
+        try { await _backend.ApplyScenarioAsync(next.Id); }
+        catch (Exception) when (!_backend.IsRunning) { /* saved; heard once the engine starts */ }
+        catch (BridgeException ex) when (ex.Errors.Count > 0) { throw new InvalidOperationException(ex.Errors[0]); }
+        finally { _ = Dispatcher.InvokeAsync(RefreshTrayScenarios); }
+        return next.Name;
     }
 
     private void SaveScenario(string id)
@@ -387,6 +401,7 @@ public sealed class MainWindow : Window
     {
         if (_shutDown) return;
         _shutDown = true;
+        _remote.Dispose();
         _bridge?.Dispose();
         _backend.Dispose(); // stops the engine and restores the default output device
         _tray?.Dispose();

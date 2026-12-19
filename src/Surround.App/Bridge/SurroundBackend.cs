@@ -226,6 +226,14 @@ public sealed partial class SurroundBackend : IDisposable
         return true;
     }
 
+    /// <summary>The scenario a "next" request (<see cref="RemoteControl"/>) goes to; null when there is none.</summary>
+    public Scenario? NextScenario()
+    {
+        var cfg = _store.Load();
+        var (list, _) = GetScenarios(cfg);
+        return ScenarioCatalog.Next(list, cfg, _settings.Load().ActiveScenarioId);
+    }
+
     /// <summary>Tray menu: a new "Senaryo N" with the mutes and gains as they are now; it becomes the active one. Returns its name, null when the list is full.</summary>
     public string? AddScenario()
     {

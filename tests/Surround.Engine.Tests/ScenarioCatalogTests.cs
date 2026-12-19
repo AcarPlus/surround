@@ -39,6 +39,29 @@ public class ScenarioCatalogTests
     }
 
     [Fact]
+    public void NextStepsThroughTheListAndWraps()
+    {
+        var cfg = SurroundConfig.Parse(Json); // mutes match Senaryo 1
+        var list = ScenarioCatalog.Add(ScenarioCatalog.Defaults(cfg), cfg)!; // Senaryo 3: same mutes as Senaryo 1
+        Assert.Equal("Senaryo 2", ScenarioCatalog.Next(list, cfg)!.Name);
+        Assert.Equal("Senaryo 1", ScenarioCatalog.Next(list, cfg, list[2].Id)!.Name);
+
+        ScenarioCatalog.Apply(cfg, list[1]);
+        Assert.Equal("Senaryo 3", ScenarioCatalog.Next(list, cfg, list[1].Id)!.Name);
+    }
+
+    [Fact]
+    public void NextGoesOnFromTheLastAppliedOneWhenAMuteWasChangedByHand()
+    {
+        var cfg = SurroundConfig.Parse(Json);
+        var list = ScenarioCatalog.Defaults(cfg);
+        cfg.Speakers[0].Mute = false;
+        Assert.Equal("Senaryo 2", ScenarioCatalog.Next(list, cfg, ScenarioCatalog.FirstId)!.Name);
+        Assert.Equal("Senaryo 1", ScenarioCatalog.Next(list, cfg)!.Name);
+        Assert.Null(ScenarioCatalog.Next([], cfg, ScenarioCatalog.FirstId));
+    }
+
+    [Fact]
     public void ActiveScenarioFollowsTheMutes()
     {
         var cfg = SurroundConfig.Parse(Json);

@@ -112,6 +112,20 @@ public static class ScenarioCatalog
     }
 
     /// <summary>
+    /// The scenario after the current one, in menu order and wrapping around; null for an empty list. When the mutes match
+    /// none (a speaker was switched by hand) it goes on from the one applied last.
+    /// </summary>
+    public static Scenario? Next(IReadOnlyList<Scenario> scenarios, SurroundConfig cfg, string? lastId = null)
+    {
+        if (scenarios.Count == 0) return null;
+        var current = ActiveId(scenarios, cfg, lastId) ?? lastId;
+        int i = -1;
+        for (int k = 0; k < scenarios.Count; k++)
+            if (scenarios[k].Id == current) { i = k; break; }
+        return scenarios[(i + 1) % scenarios.Count];
+    }
+
+    /// <summary>
     /// Before leaving the active scenario: it remembers the gains of right now, so levels set while it was on come back
     /// with it. A scenario that merely has the same mutes (not applied last) only takes them when it has none yet.
     /// </summary>
